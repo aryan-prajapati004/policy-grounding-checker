@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Policy Grounding Checker — File Upload Demo</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --border: #334155; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 24px; }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; }
+    .sub { color: var(--muted); margin: 0 0 20px; font-size: 0.95rem; }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    button { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 0.88rem; }
+    button.primary { background: #2563eb; border-color: #3b82f6; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+    label { font-size: 0.85rem; color: var(--text); font-weight: 600; }
+    .file-row { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--muted); }
+    input[type="file"] { max-width: 210px; color: var(--muted); font-size: 0.78rem; }
+    textarea { width: 100%; box-sizing: border-box; min-height: 190px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+    .drop-active { outline: 2px dashed #60a5fa; outline-offset: 2px; }
+    .actions { margin: 14px 0 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 12px; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; margin-right: 8px; }
+    .SUPPORTED { background: #14532d; color: #86efac; }
+    .PARTIALLY_SUPPORTED { background: #713f12; color: #fde047; }
+    .UNSUPPORTED { background: #451a03; color: #fdba74; }
+    .CONTRADICTED { background: #7f1d1d; color: #fca5a5; }
+    .OFF_TOPIC { background: #334155; color: #cbd5e1; }
+    .SKIPPED { background: #1e293b; color: #94a3b8; border: 1px solid var(--border); }
+    .claim { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
+    .meta { color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
+    pre { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Policy Grounding Checker</h1>
+    <p class="sub">Upload a <code>.txt</code> or <code>.md</code> policy file and AI answer (or paste/drag-and-drop) to check verdicts locally in your browser. Authoritative CLI &amp; tests live in <code>policy_checker/</code>.</p>
+
+    <div class="presets">
+      <button onclick="loadPreset('core1')">Core 1: Supported</button>
+      <button onclick="loadPreset('core2')">Core 2: Unsupported</button>
+      <button onclick="loadPreset('core3')">Core 3: Mixed</button>
+      <button onclick="loadPreset('contra')">Stretch: Contradicted</button>
+      <button onclick="loadPreset('off')">Stretch: Off-Topic</button>
+      <button onclick="loadPreset('omit')">Stretch: Omission</button>
+    </div>
+
+    <div class="grid">
+      <div class="card" id="refCard">
+        <div class="card-head">
+          <label for="ref">Reference Policy (.txt / .md)</label>
+          <div class="file-row">
+            <input id="refFile" type="file" accept=".txt,.md,text/plain,text/markdown" />
+            <span id="refName">preset</span>
+          </div>
+        </div>
+        <textarea id="ref" placeholder="Upload a .txt or .md policy file, drop it here, or paste policy text..."></textarea>
+      </div>
+
+      <div class="card" id="ansCard">
+        <div class="card-head">
+          <label for="ans">AI Assistant Answer (.txt / .md)</label>
+          <div class="file-row">
+            <input id="ansFile" type="file" accept=".txt,.md,text/plain,text/markdown" />
+            <span id="ansName">preset</span>
+          </div>
+        </div>
+        <textarea id="ans" placeholder="Upload a .txt or .md answer file, drop it here, or paste the AI reply..."></textarea>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="primary" onclick="runCheck()">Check Answer</button>
+      <button onclick="toggleJson()">Toggle JSON</button>
+      <span id="summary" class="meta"></span>
+    </div>
+
+    <div id="output"></div>
+    <pre id="jsonOut" style="display:none;"></pre>
+  </div>
+
+  <script>
+    const POLICY = `Returns & Refunds Policy (Acme Hardware):
+1. Customers may return unopened items within 30 days of delivery for a full refund to the original payment method.
+2. Opened electronics are subject to a 15% restocking fee and must include all original packaging and proof of purchase.
+3. Digital gift cards and clearance items are final sale and non-refundable.
+4. Standard return shipping costs $8.99 and is deducted from the refund unless the item arrived damaged or defective.
+5. Approved refunds are processed within 5 to 7 business days after we receive the returned package.`;
+
+    const PRESETS = {
+      core1: "Hi there! You can return unopened items within 30 days of delivery for a full refund to your original payment method. Approved refunds are processed within 5 to 7 business days after we receive the returned package. Let me know if you need anything else!",
+      core2: "We offer free lifetime warranties on all hardware and provide instant store credit through our mobile loyalty app. You can also drop off returns at any partner grocery kiosk.",
+      core3: "You can return unopened items within 30 days of delivery for a full refund to your original payment method. Plus, we automatically send a complimentary $25 voucher for any delayed shipment.",
+      contra: "You can return unopened items within 60 days of delivery, and standard return shipping is completely free for all customers. Digital gift cards are fully refundable upon request.",
+      off: "Our flagship retail cafe serves organic espresso and gluten-free pastries every weekday morning from 7 AM to noon.",
+      omit: "Opened electronics can be returned for a refund."
+    };
+
+    const STOP = new Set(["a","an","the","is","are","was","were","be","to","of","in","on","at","by","for","with","from","that","this","it","its","they","them","you","your","we","our","and","or","but","if","when","as","can","may","will","would","should"]);
+    const DOMAIN_RE = /\b(policy|refund|return|warranty|voucher|credit|shipping|delivery|fee|charge|eligible|cancel|subscription|account|order|receipt|exchange|guarantee|kiosk|billing|plan)\b/i;
+    const FRAME_RE = /^(hi|hello|hey|thanks|thank you|hope this helps|happy to help|let me know|feel free)\b/i;
+    const DEONTIC_RE = /\b(must|required|subject to|unless|except|non-refundable|original packaging|proof of purchase|restocking fee|within \d+)\b/i;
+
+    const tokens = (s) => (s.toLowerCase().match(/\$?\d+(?:\.\d+)?%?|[a-z]+(?:-[a-z]+)*/g) || [])
+      .map(t => t.replace(/(?:ing|ed|s)$/i, ""))
+      .filter(t => t.length > 1 && !STOP.has(t));
+
+    const nums = (s, re) => [...s.toLowerCase().matchAll(re)].map(m => m[1] ?? m[0]);
+
+    function bindFileInput(inputId, areaId, labelId, cardId) {
+      const input = document.getElementById(inputId);
+      const area = document.getElementById(areaId);
+      const label = document.getElementById(labelId);
+      const card = document.getElementById(cardId);
+
+      const loadFile = async (file) => {
+        if (!file) return;
+        const text = await file.text();
+        area.value = text;
+        label.textContent = file.name;
+        runCheck();
+      };
+
+      input.addEventListener("change", (e) => loadFile(e.target.files[0]));
+      card.addEventListener("dragover", (e) => { e.preventDefault(); card.classList.add("drop-active"); });
+      card.addEventListener("dragleave", () => card.classList.remove("drop-active"));
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        card.classList.remove("drop-active");
+        loadFile(e.dataTransfer.files[0]);
+      });
+    }
+
+    function loadPreset(key) {
+      document.getElementById("ref").value = POLICY;
+      document.getElementById("ans").value = PRESETS[key];
+      document.getElementById("refName").textContent = "returns_policy.txt";
+      document.getElementById("ansName").textContent = key;
+      runCheck();
+    }
+
+    function toggleJson() {
+      const el = document.getElementById("jsonOut");
+      el.style.display = el.style.display === "none" ? "block" : "none";
+    }
+
+    function runCheck() {
+      const refLines = document.getElementById("ref").value.split(/\r?\n/)
+        .map(l => l.replace(/^\s*(?:[-*#]+|\d+[.)])\s+/, "").trim())
+        .filter(l => l && !l.endsWith(":"));
+
+      const ansText = document.getElementById("ans").value.trim();
+      const sents = ansText ? ansText.split(/(?<=[.!?])\s+/).filter(Boolean) : [];
+      const ansTokens = new Set(tokens(ansText));
+      const touched = new Set();
+
+      const claims = sents.map(sent => {
+        const hasNum = /\$\d+|\d+%|\b\d+\s*(days?|weeks?|months?)\b/i.test(sent);
+        if (!hasNum && FRAME_RE.test(sent.trim())) {
+          return { claim: sent, verdict: "SKIPPED", span: null, rationale: "Conversational framing." };
+        }
+        const cTok = new Set(tokens(sent));
+        let bestIdx = 0, bestCov = 0;
+        refLines.forEach((r, i) => {
+          const rTok = new Set(tokens(r));
+          const cov = cTok.size ? [...cTok].filter(t => rTok.has(t)).length / cTok.size : 0;
+          if (cov > bestCov) { bestCov = cov; bestIdx = i; }
+        });
+        const bestRef = refLines[bestIdx] || "";
+        const refAll = new Set(tokens(refLines.join(" ")));
+        const docHit = [...cTok].filter(t => refAll.has(t)).length;
+
+        if (docHit === 0 && !DOMAIN_RE.test(sent)) {
+          return { claim: sent, verdict: "OFF_TOPIC", span: null, rationale: "No overlap and no policy domain cues." };
+        }
+
+        const cCurr = nums(sent, /\$(\d+(?:\.\d+)?)/g), rCurr = nums(bestRef, /\$(\d+(?:\.\d+)?)/g);
+        const cDays = nums(sent, /\b(\d+)\s*days?\b/g), rDays = nums(bestRef, /\b(\d+)\s*days?\b/g);
+        const freeVsFee = /\b(free|no fee|no charge)\b/i.test(sent) && /\b(fee|charge|deducted|\$\d+)\b/i.test(bestRef);
+        const refundFlip = /\brefundable\b/i.test(sent) && !/\bnon-refundable\b/i.test(sent) && /\bnon-refundable\b/i.test(bestRef);
+
+        if ((cCurr.length && rCurr.length && cCurr[0] !== rCurr[0]) ||
+            (cDays.length && rDays.length && cDays[0] !== rDays[0]) ||
+            freeVsFee || refundFlip) {
+          touched.add(bestIdx);
+          return { claim: sent, verdict: "CONTRADICTED", span: bestIdx, rationale: `Conflicts with clause ${bestIdx} (slots/fee/polarity).` };
+        }
+        if (bestCov >= 0.45) {
+          touched.add(bestIdx);
+          return { claim: sent, verdict: "SUPPORTED", span: bestIdx, rationale: `Aligned with clause ${bestIdx} (${Math.round(bestCov*100)}% token overlap).` };
+        }
+        if (bestCov >= 0.25) {
+          touched.add(bestIdx);
+          return { claim: sent, verdict: "PARTIALLY_SUPPORTED", span: bestIdx, rationale: `Partial overlap with clause ${bestIdx}.` };
+        }
+        return { claim: sent, verdict: "UNSUPPORTED", span: bestIdx, rationale: "Not sufficiently grounded in reference policy." };
+      });
+
+      const omissions = [];
+      refLines.forEach((r, i) => {
+        if (!touched.has(i) || !DEONTIC_RE.test(r)) return;
+        const rPct = nums(r, /(\d+%)/g), aPct = nums(ansText, /(\d+%)/g);
+        const missing = rPct.filter(p => !aPct.includes(p));
+        const cov = tokens(r).filter(t => ansTokens.has(t)).length / Math.max(tokens(r).length, 1);
+        if (missing.length || cov < 0.55) omissions.push({ span: i, text: r, missing });
+      });
+
+      const ver = claims.map(c => c.verdict).filter(v => v !== "SKIPPED");
+      const overall = !ver.length ? "NO_CLAIMS"
+        : ver.includes("CONTRADICTED") ? "CONTRADICTED"
+        : ver.every(v => v === "OFF_TOPIC") ? "OFF_TOPIC"
+        : ver.every(v => v === "SUPPORTED") ? "SUPPORTED"
+        : ver.some(v => v === "SUPPORTED" || v === "PARTIALLY_SUPPORTED") ? "PARTIALLY_SUPPORTED"
+        : "UNSUPPORTED";
+
+      const report = { overall_verdict: overall, omissions_count: omissions.length, claims, omissions };
+      document.getElementById("summary").textContent = `Overall: ${overall} · Omissions: ${omissions.length}`;
+      document.getElementById("jsonOut").textContent = JSON.stringify(report, null, 2);
+      document.getElementById("output").innerHTML = `
+        <div class="panel">
+          <span class="badge ${overall}">${overall}</span>
+          <strong>${claims.length} segments</strong>
+          ${claims.map(c => `
+            <div class="claim">
+              <span class="badge ${c.verdict}">${c.verdict}</span>
+              <span>${c.claim}</span>
+              <div class="meta">${c.span !== null ? `span=${c.span} · ` : ""}${c.rationale}</div>
+            </div>
+          `).join("")}
+          ${omissions.map(o => `
+            <div class="claim">
+              <span class="badge PARTIALLY_SUPPORTED">OMISSION</span>
+              <span>span=${o.span}: ${o.text}</span>
+              <div class="meta">missing slots: ${o.missing.join(", ") || "caveat details"}</div>
+            </div>
+          `).join("")}
+        </div>`;
+    }
+
+    bindFileInput("refFile", "ref", "refName", "refCard");
+    bindFileInput("ansFile", "ans", "ansName", "ansCard");
+    loadPreset("core3");
+  </script>
+</body>
+</html>
