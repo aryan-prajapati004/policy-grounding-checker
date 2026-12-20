@@ -53,6 +53,18 @@ class TestCoreCases(unittest.TestCase):
         verdicts = [c["verdict"] for c in result["claims"]]
         self.assertEqual(verdicts, ["SUPPORTED", "UNSUPPORTED"])
         self.assertEqual(result["claims"][0]["evidence"][0]["span_id"], 0)
+        
+    def test_stretch_omission_flags_missing_caveats(self):
+        answer = "Opened electronics can be returned for a refund."
+        result = check_answer(RETURNS_POLICY, answer)
+
+        self.assertEqual(result["overall_verdict"], "SUPPORTED")
+        self.assertEqual(result["summary"]["omitted_required_facts"], 1)
+
+        om = result["omissions"][0]
+        self.assertEqual(om["span_id"], 1)
+        self.assertIn("15%", om["missing_slots"])
+
 
 class TestStretchCases(unittest.TestCase):
     def test_stretch_contradiction_multi_claim(self):
