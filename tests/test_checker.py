@@ -54,6 +54,33 @@ class TestCoreCases(unittest.TestCase):
         self.assertEqual(verdicts, ["SUPPORTED", "UNSUPPORTED"])
         self.assertEqual(result["claims"][0]["evidence"][0]["span_id"], 0)
 
+class TestStretchCases(unittest.TestCase):
+    def test_stretch_contradiction_multi_claim(self):
+        answer = (
+            "You can return unopened items within 60 days of delivery, and "
+            "standard return shipping is completely free for all customers. "
+            "Digital gift cards are fully refundable upon request."
+        )
+        result = check_answer(RETURNS_POLICY, answer)
+
+        self.assertEqual(result["overall_verdict"], "CONTRADICTED")
+        verdicts = [c["verdict"] for c in result["claims"]]
+        self.assertEqual(verdicts, ["CONTRADICTED", "CONTRADICTED", "CONTRADICTED"])
+
+        # Verify each claim matched its exact policy clause (spans 0, 3, and 2).
+        span_ids = [c["evidence"][0]["span_id"] for c in result["claims"]]
+        self.assertEqual(span_ids, [0, 3, 2])
+
+    def test_stretch_off_topic(self):
+        answer = (
+            "Our flagship retail café serves organic espresso and gluten-free "
+            "pastries every weekday morning from 7 AM to noon."
+        )
+        result = check_answer(RETURNS_POLICY, answer)
+
+        self.assertEqual(result["overall_verdict"], "OFF_TOPIC")
+        self.assertEqual(result["claims"][0]["verdict"], "OFF_TOPIC")
+        self.assertEqual(result["claims"][0]["evidence"], [])
 
 if __name__ == "__main__":
     unittest.main()
