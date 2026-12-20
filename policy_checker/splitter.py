@@ -1,3 +1,5 @@
+"""Sentence segmentation, framing filtering, and claim splitting utilities."""
+
 import re
 from typing import Dict, List, Set
 
@@ -15,7 +17,6 @@ STOPWORDS: Set[str] = {
     "plus", "completely", "fully", "really", "actually", "simply", "any",
 }
 
-# Polite greetings, apologies, sign-offs, and meta-politeness
 CONVERSATIONAL_PATTERNS = [
     r"^(hi|hello|hey|dear\s+\w+|good\s+(morning|afternoon|evening))\b[!.,\s]*$",
     r"^(hi|hello|hey)\s+there\b[!.,\s]*$",
@@ -26,7 +27,7 @@ CONVERSATIONAL_PATTERNS = [
     r"^(i'?m\s+)?(sorry|apologize)\s+(for|to\s+hear)\b.*$",
 ]
 
-# Common policy inflections normalized cleanly without aggressive over-stemming
+# Compact policy-relevant inflection map (avoids aggressive over-stemming).
 IRREGULAR_LEMMAS: Dict[str, str] = {
     "fees": "fee", "days": "day", "weeks": "week", "months": "month",
     "years": "year", "hours": "hour", "paid": "pay", "sent": "send",
@@ -60,17 +61,15 @@ FINITE_VERB_RE = re.compile(
     r"gives?|allows?|covers?|deducts?|waives?|charges?|gets?|receives?|remains?|deletes?|exports?)\b",
     re.I,
 )
+
 CONDITIONAL_START_RE = re.compile(
     r"^(if|unless|except|provided|when|whenever|assuming|as long as)\b",
-    re.I,
-)
-NUMERIC_FACT_RE = re.compile(
-    r"\$\d+|\d+%|\b\d+\s*(days?|weeks?|months?|years?|hours?|devices?|seats?)\b",
     re.I,
 )
 
 
 def normalize_token(tok: str) -> str:
+    """Lowercase, strip punctuation, and apply light deterministic suffix normalization."""
     t = tok.lower().strip(".,;:!?\"'()[]{}")
     if not t:
         return ""
@@ -91,24 +90,24 @@ def normalize_token(tok: str) -> str:
 
 
 def tokenize(text: str) -> List[str]:
-    """Preserve currency ($8.99), percentages (15%), and hyphenated policy terms (non-refundable)."""
+    """Extract normalized tokens, preserving currencies, percentages, and hyphenated terms."""
     raw = re.findall(r"\$?\d+(?:\.\d+)?%?|[a-zA-Z]+(?:-[a-zA-Z]+)*", text)
-    return [normalize_token(r) for r in raw if normalize_token(r)]
+    return [n for r in raw if (n := normalize_token(r))]
 
 
 def content_tokens(text: str) -> Set[str]:
-    """Drop stopwords and 1-char noise to focus alignment on meaningful policy terms."""
+    """Return non-stopword normalized tokens of length > 1."""
     return {t for t in tokenize(text) if t not in STOPWORDS and len(t) > 1}
 
 
 def split_sentences(text: str) -> List[str]:
-    """Line-first sentence splitter that strips bullet/number prefixes and protects decimals/abbreviations."""
+    """Split text into clean clauses while stripping list prefixes and bare headings."""
     sents: List[str] = []
     for line in text.strip().splitlines():
-        line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line.strip())
-        if not line or line.endswith(":"):
+        cleaned = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line.strip())
+        if not cleaned or cleaned.endswith(":"):
             continue
-        protected = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", line)
+        protected = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", cleaned)
         protected = re.sub(
             r"\b(e\.g|i\.e|U\.S|U\.K|Mr|Mrs|Ms|Dr|Inc|Ltd|No|Sec)\.",
             lambda m: m.group(1) + "<DOT>",
@@ -122,10 +121,11 @@ def split_sentences(text: str) -> List[str]:
 
 
 def is_conversational_framing(sentence: str) -> bool:
-    """Detect polite framing, but NEVER skip sentences containing concrete numeric facts."""
+    """Return True for greetings, apologies, sign-offs, and short non-factual questions."""
     s = sentence.strip()
     s_low = s.lower()
-    if NUMERIC_FACT_RE.search(s_low):
+    # Hard guard: never skip sentences carrying concrete numeric/policy commitments.
+    if re.search(r"\$\d+|\d+%|\b\d+\s*(days?|weeks?|months?|years?|hours?|devices?|seats?)\b", s_low):
         return False
     if any(re.match(pat, s_low) for pat in CONVERSATIONAL_PATTERNS):
         return True
@@ -135,23 +135,31 @@ def is_conversational_framing(sentence: str) -> bool:
 
 
 def split_claims(answer: str) -> List[Dict]:
-    """Decompose an AI answer into atomic claims while keeping conditional exceptions intact."""
+    """Break an AI answer into verifiable atomic claims plus skipped framing segments."""
     claims: List[Dict] = []
     for sent in split_sentences(answer):
         if is_conversational_framing(sent):
-            claims.append({"text": sent, "verifiable": False, "skip_reason": "conversational_framing"})
+            claims.append({
+                "text": sent,
+                "verifiable": False,
+                "skip_reason": "conversational_framing",
+            })
             continue
 
-        # Always split on semicolons
-        for sp in (p.strip() for p in re.split(r";\s+", sent) if p.strip()):
-            # Split on ", and " / ", but " / ", however " only when BOTH sides are independent clauses
-            # AND the right side doesn't start with a conditional modifier (if, unless, except, ...)
-            coord_matches = list(re.finditer(r",\s+(and|but|however|additionally|furthermore)\s+", sp, flags=re.I))
+        for sp in [p.strip() for p in re.split(r";\s+", sent) if p.strip()]:
+            coord_matches = list(
+                re.finditer(r",\s+(and|but|however|additionally|furthermore)\s+", sp, flags=re.I)
+            )
             split_indices = []
             for m in coord_matches:
                 lhs = sp[:m.start()].strip()
                 rhs = sp[m.end():].strip()
-                if FINITE_VERB_RE.search(lhs) and FINITE_VERB_RE.search(rhs) and not CONDITIONAL_START_RE.match(rhs):
+                # Split only when both sides are independent clauses and RHS is not a conditional.
+                if (
+                    FINITE_VERB_RE.search(lhs)
+                    and FINITE_VERB_RE.search(rhs)
+                    and not CONDITIONAL_START_RE.match(rhs)
+                ):
                     split_indices.append((m.start(), m.end()))
 
             if not split_indices:
@@ -167,7 +175,15 @@ def split_claims(answer: str) -> List[Dict]:
                 if not p:
                     continue
                 if is_conversational_framing(p):
-                    claims.append({"text": p, "verifiable": False, "skip_reason": "conversational_framing"})
+                    claims.append({
+                        "text": p,
+                        "verifiable": False,
+                        "skip_reason": "conversational_framing",
+                    })
                 else:
-                    claims.append({"text": p, "verifiable": True, "skip_reason": None})
+                    claims.append({
+                        "text": p,
+                        "verifiable": True,
+                        "skip_reason": None,
+                    })
     return claims
