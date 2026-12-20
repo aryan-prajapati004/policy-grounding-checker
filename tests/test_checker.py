@@ -5,6 +5,7 @@ from policy_checker import check_answer
 
 ROOT = Path(__file__).resolve().parent.parent
 RETURNS_POLICY = (ROOT / "examples" / "returns_policy.txt").read_text(encoding="utf-8")
+SAAS_POLICY = (ROOT / "examples" / "saas_policy.txt").read_text(encoding="utf-8")
 
 
 class TestCoreCases(unittest.TestCase):
@@ -54,16 +55,7 @@ class TestCoreCases(unittest.TestCase):
         self.assertEqual(verdicts, ["SUPPORTED", "UNSUPPORTED"])
         self.assertEqual(result["claims"][0]["evidence"][0]["span_id"], 0)
         
-    def test_stretch_omission_flags_missing_caveats(self):
-        answer = "Opened electronics can be returned for a refund."
-        result = check_answer(RETURNS_POLICY, answer)
 
-        self.assertEqual(result["overall_verdict"], "SUPPORTED")
-        self.assertEqual(result["summary"]["omitted_required_facts"], 1)
-
-        om = result["omissions"][0]
-        self.assertEqual(om["span_id"], 1)
-        self.assertIn("15%", om["missing_slots"])
 
 
 class TestStretchCases(unittest.TestCase):
@@ -93,6 +85,67 @@ class TestStretchCases(unittest.TestCase):
         self.assertEqual(result["overall_verdict"], "OFF_TOPIC")
         self.assertEqual(result["claims"][0]["verdict"], "OFF_TOPIC")
         self.assertEqual(result["claims"][0]["evidence"], [])
+    
+    def test_stretch_omission_flags_missing_caveats(self):
+        answer = "Opened electronics can be returned for a refund."
+        result = check_answer(RETURNS_POLICY, answer)
+
+        self.assertEqual(result["overall_verdict"], "SUPPORTED")
+        self.assertEqual(result["summary"]["omitted_required_facts"], 1)
+
+        om = result["omissions"][0]
+        self.assertEqual(om["span_id"], 1)
+        self.assertIn("15%", om["missing_slots"])
+
+class TestCrossDomainSaas(unittest.TestCase):
+    def test_saas_supported(self):
+        answer = (
+            "Pro subscriptions allow up to 3 active devices per user account "
+            "simultaneously. You can cancel your subscription at any time, and "
+            "access remains active until the end of the current billing cycle."
+        )
+        result = check_answer(SAAS_POLICY, answer)
+        self.assertEqual(result["overall_verdict"], "SUPPORTED")
+        self.assertEqual(
+            [c["verdict"] for c in result["claims"]],
+            ["SUPPORTED", "SUPPORTED", "SUPPORTED"],
+        )
+        self.assertEqual(
+            [c["evidence"][0]["span_id"] for c in result["claims"]],
+            [0, 1, 1],
+        )
+        self.assertEqual(result["summary"]["omitted_required_facts"], 0)
+
+    def test_saas_contradiction_device_limit(self):
+        answer = (
+            "Under our login policy, Pro subscriptions allow only 1 active device "
+            "per user account simultaneously."
+        )
+        result = check_answer(SAAS_POLICY, answer)
+        self.assertEqual(result["overall_verdict"], "CONTRADICTED")
+        self.assertEqual(result["claims"][0]["evidence"][0]["span_id"], 0)
+
+    def test_saas_partially_supported(self):
+        answer = (
+            "Pro subscriptions allow up to 3 active devices per user account "
+            "simultaneously. Annual plans also include free priority phone support "
+            "and a dedicated account manager."
+        )
+        result = check_answer(SAAS_POLICY, answer)
+        self.assertEqual(result["overall_verdict"], "PARTIALLY_SUPPORTED")
+        self.assertEqual(
+            [c["verdict"] for c in result["claims"]],
+            ["SUPPORTED", "UNSUPPORTED"],
+        )
+
+    def test_saas_omission_deletion_window(self):
+        answer = "Workspace data is deleted after account closure."
+        result = check_answer(SAAS_POLICY, answer)
+        self.assertEqual(result["overall_verdict"], "SUPPORTED")
+        self.assertEqual(result["summary"]["omitted_required_facts"], 1)
+        self.assertEqual(result["omissions"][0]["span_id"], 3)
+        self.assertIn("30 days", result["omissions"][0]["missing_slots"])
+
 
 if __name__ == "__main__":
     unittest.main()
